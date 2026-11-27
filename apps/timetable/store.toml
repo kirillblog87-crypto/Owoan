@@ -1,0 +1,5 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Timetable"
+summary = "Bell schedule by day of the week: your own lessons, tap a lesson for the time left, a countdown to the break"
+version = "0.2.1"
+author = "CMF Tech Community"

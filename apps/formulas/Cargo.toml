@@ -1,0 +1,12 @@
+[package]
+name = "formulas"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+cmf-wp2-app.workspace = true
+
+[[bin]]
+name = "formulas"
+bench = false

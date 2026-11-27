@@ -1,0 +1,5 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Formulas"
+summary = "A pocket reference on the watch: physics, algebra, geometry, Russian (with parts of speech), literature and history notes"
+version = "0.3.2"
+author = "CMF Tech Community"
