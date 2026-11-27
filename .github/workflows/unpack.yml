@@ -1,0 +1,23 @@
+name: Unpack base
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Unpack
+        run: |
+          mkdir /tmp/base
+          unzip -q "jdjss (2).zip" -d /tmp/base
+          root=$(dirname "$(find /tmp/base -maxdepth 3 -name Makefile | head -1)")
+          test -f "$root/Makefile" || { echo "NO MAKEFILE"; ls -R /tmp/base | head -50; exit 1; }
+          rm -rf "$root/.github" "$root/.git"
+          cp -a "$root"/. .
+          git config user.name "bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add -A
+          git commit -m "Add apps-main base"
+          git push
