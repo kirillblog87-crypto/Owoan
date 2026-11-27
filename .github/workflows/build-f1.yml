@@ -1,0 +1,578 @@
+# ONE FILE: creates apps/f1 by itself, then builds f1.wp2app. Run: Actions -> Build F1 -> Run workflow.
+name: Build F1
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: thumbv7em-none-eabi
+          components: llvm-tools
+
+      - name: Put resvg on PATH
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/resvg.tar.gz" \
+            https://github.com/linebender/resvg/releases/download/v0.49.0/resvg-linux-x86_64.tar.gz
+          echo "216637e75e909e53e3098b0875cd5f7da2fdc8b4359771b4a29b539afff9d3f5  $RUNNER_TEMP/resvg.tar.gz" | sha256sum -c
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/resvg.tar.gz" -C "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps -> ../target
+
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          enable-cache: true
+
+      - name: Create F1 app files
+        run: |
+          mkdir -p $(dirname apps/f1/Cargo.toml)
+          cat > apps/f1/Cargo.toml <<'F1EOF'
+          [package]
+          name = "f1"
+          edition.workspace = true
+          license.workspace = true
+          version.workspace = true
+
+          [dependencies]
+          cmf-wp2-app.workspace = true
+
+          [[bin]]
+          name = "f1"
+          bench = false
+          F1EOF
+          mkdir -p $(dirname apps/f1/store.toml)
+          cat > apps/f1/store.toml <<'F1EOF'
+          name = "F1 2027"
+          summary = "Formula 1 2027: 24 Grand Prix, every session with date, weekday, time and a live countdown to the start in seconds"
+          version = "0.1.0"
+          author = "Kirill"
+          F1EOF
+          mkdir -p $(dirname apps/f1/store.md)
+          cat > apps/f1/store.md <<'F1EOF'
+          Formula 1 2027 schedule with a countdown. Pick a Grand Prix from the list of all 24 rounds (yellow = sprint weekend), pick a session (FP1, FP2, FP3 or Sprint Qualifying, Sprint, Qualifying, Race) and see its exact date, the day of the week, the time and the time left to the start in days and HH:MM:SS.
+
+          Dates of the weekends are confirmed. The hours of the sessions are estimates until F1 publishes the official timetable; they are marked APPROX. All times are Moscow time (MSK): the watch clock should be set to MSK.
+
+          Crown or UP / DOWN scrolls the list. The side button goes back.
+
+          ## Requirements
+
+          The [patched firmware](/firmware) and the [App Loader](/firmware). Open it from the **Apps** row.
+          F1EOF
+          mkdir -p $(dirname apps/f1/icon.svg)
+          cat > apps/f1/icon.svg <<'F1EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
+            <defs>
+              <linearGradient id="bg" x1="0.15" y1="0.05" x2="0.85" y2="0.95"><stop offset="0" stop-color="#FF3B30"/><stop offset="1" stop-color="#9B0F0A"/></linearGradient>
+            </defs>
+            <circle cx="48" cy="48" r="48" fill="url(#bg)"/>
+            <circle cx="48" cy="48" r="47" fill="none" stroke="#fff" stroke-opacity="0.14" stroke-width="2"/>
+            <g fill="#fff">
+              <rect x="26" y="30" width="11" height="11"/><rect x="48" y="30" width="11" height="11"/>
+              <rect x="37" y="41" width="11" height="11"/><rect x="59" y="41" width="11" height="11"/>
+              <rect x="26" y="52" width="11" height="11"/><rect x="48" y="52" width="11" height="11"/>
+            </g>
+            <path d="M26 24 V72" stroke="#fff" stroke-width="4" stroke-linecap="round"/>
+          </svg>
+          F1EOF
+          mkdir -p $(dirname apps/f1/src/data.rs)
+          cat > apps/f1/src/data.rs <<'F1EOF'
+          //! F1 2027: the calendar and the time maths. Plain core code: it builds on the host too, so `cargo test` runs it.
+          //! All session times are Moscow time (MSK); the watch clock is taken as MSK.
+
+          pub struct Gp {
+              pub name: &'static str,
+              pub m: u8, // first day of the weekend
+              pub d: u8,
+              pub sprint: bool,
+              pub rm: u8, // race day (MSK)
+              pub rd: u8,
+              pub rh: u8,
+              pub rmin: u8,
+          }
+
+          pub const YEAR: i32 = 2027;
+
+          pub const GPS: [Gp; 24] = [
+              Gp { name: "BAHRAIN", m: 3, d: 12, sprint: true, rm: 3, rd: 14, rh: 18, rmin: 0 },
+              Gp { name: "SAUDI ARABIA", m: 3, d: 19, sprint: false, rm: 3, rd: 21, rh: 20, rmin: 0 },
+              Gp { name: "AUSTRALIA", m: 4, d: 2, sprint: true, rm: 4, rd: 4, rh: 8, rmin: 0 },
+              Gp { name: "JAPAN", m: 4, d: 9, sprint: true, rm: 4, rd: 11, rh: 8, rmin: 0 },
+              Gp { name: "CHINA", m: 4, d: 16, sprint: false, rm: 4, rd: 18, rh: 10, rmin: 0 },
+              Gp { name: "MIAMI", m: 4, d: 30, sprint: false, rm: 5, rd: 2, rh: 23, rmin: 0 },
+              Gp { name: "CANADA", m: 5, d: 21, sprint: true, rm: 5, rd: 23, rh: 21, rmin: 0 },
+              Gp { name: "MONACO", m: 6, d: 4, sprint: true, rm: 6, rd: 6, rh: 16, rmin: 0 },
+              Gp { name: "PORTUGAL", m: 6, d: 18, sprint: false, rm: 6, rd: 20, rh: 17, rmin: 0 },
+              Gp { name: "BRITAIN", m: 7, d: 2, sprint: true, rm: 7, rd: 4, rh: 17, rmin: 0 },
+              Gp { name: "AUSTRIA", m: 7, d: 9, sprint: false, rm: 7, rd: 11, rh: 16, rmin: 0 },
+              Gp { name: "BELGIUM", m: 7, d: 23, sprint: false, rm: 7, rd: 25, rh: 16, rmin: 0 },
+              Gp { name: "HUNGARY", m: 7, d: 30, sprint: false, rm: 8, rd: 1, rh: 16, rmin: 0 },
+              Gp { name: "ITALY", m: 9, d: 3, sprint: true, rm: 9, rd: 5, rh: 16, rmin: 0 },
+              Gp { name: "SPAIN", m: 9, d: 10, sprint: false, rm: 9, rd: 12, rh: 16, rmin: 0 },
+              Gp { name: "AZERBAIJAN", m: 9, d: 24, sprint: false, rm: 9, rd: 26, rh: 14, rmin: 0 },
+              Gp { name: "TURKEY", m: 10, d: 1, sprint: false, rm: 10, rd: 3, rh: 15, rmin: 0 },
+              Gp { name: "SINGAPORE", m: 10, d: 8, sprint: false, rm: 10, rd: 10, rh: 15, rmin: 0 },
+              Gp { name: "USA", m: 10, d: 22, sprint: false, rm: 10, rd: 24, rh: 22, rmin: 0 },
+              Gp { name: "MEXICO", m: 10, d: 29, sprint: false, rm: 10, rd: 31, rh: 23, rmin: 0 },
+              Gp { name: "BRAZIL", m: 11, d: 5, sprint: true, rm: 11, rd: 7, rh: 20, rmin: 0 },
+              Gp { name: "LAS VEGAS", m: 11, d: 18, sprint: false, rm: 11, rd: 21, rh: 7, rmin: 0 },
+              Gp { name: "QATAR", m: 12, d: 3, sprint: true, rm: 12, rd: 5, rh: 19, rmin: 0 },
+              Gp { name: "ABU DHABI", m: 12, d: 10, sprint: true, rm: 12, rd: 12, rh: 16, rmin: 0 },
+          ];
+
+          pub const WEEKDAYS: [&str; 7] = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
+          pub const WD3: [&str; 7] = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
+
+          /// Days since 1970-01-01.
+          pub fn days_from_civil(y: i32, m: i32, d: i32) -> i32 {
+              let y = if m <= 2 { y - 1 } else { y };
+              let era = (if y >= 0 { y } else { y - 399 }) / 400;
+              let yoe = y - era * 400;
+              let mp = (m + 9) % 12;
+              let doy = (153 * mp + 2) / 5 + d - 1;
+              let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+              era * 146097 + doe - 719468
+          }
+
+          /// (year, month, day) of a day number.
+          pub fn civil_from_days(z: i32) -> (i32, i32, i32) {
+              let z = z + 719468;
+              let era = (if z >= 0 { z } else { z - 146096 }) / 146097;
+              let doe = z - era * 146097;
+              let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+              let y = yoe + era * 400;
+              let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+              let mp = (5 * doy + 2) / 153;
+              let d = doy - (153 * mp + 2) / 5 + 1;
+              let m = if mp < 10 { mp + 3 } else { mp - 9 };
+              (if m <= 2 { y + 1 } else { y }, m, d)
+          }
+
+          /// 0 = Monday ... 6 = Sunday.
+          pub fn weekday(days: i32) -> usize {
+              (days + 3).rem_euclid(7) as usize
+          }
+
+          #[derive(Clone, Copy)]
+          pub struct Session {
+              pub name: &'static str,
+              pub days: i32,
+              pub minute: u16, // minute of the day, MSK
+          }
+
+          impl Session {
+              /// Seconds since 1970-01-01 00:00 (MSK as if it were UTC: only differences matter).
+              pub fn start(&self) -> i64 {
+                  self.days as i64 * 86400 + self.minute as i64 * 60
+              }
+          }
+
+          /// The five sessions shown for a weekend. Dates are confirmed, the hours are estimates.
+          pub fn sessions(g: &Gp) -> [Session; 5] {
+              let d0 = days_from_civil(YEAR, g.m as i32, g.d as i32);
+              let d1 = d0 + 1;
+              let dr = days_from_civil(YEAR, g.rm as i32, g.rd as i32);
+              let race = Session { name: "RACE", days: dr, minute: g.rh as u16 * 60 + g.rmin as u16 };
+              if g.sprint {
+                  [
+                      Session { name: "FP1", days: d0, minute: 870 },
+                      Session { name: "SPRINT Q", days: d0, minute: 1110 },
+                      Session { name: "SPRINT", days: d1, minute: 840 },
+                      Session { name: "QUALI", days: d1, minute: 1080 },
+                      race,
+                  ]
+              } else {
+                  [
+                      Session { name: "FP1", days: d0, minute: 870 },
+                      Session { name: "FP2", days: d0, minute: 1080 },
+                      Session { name: "FP3", days: d1, minute: 870 },
+                      Session { name: "QUALI", days: d1, minute: 1080 },
+                      race,
+                  ]
+              }
+          }
+
+          /// A tiny fixed text buffer (no alloc, no fmt).
+          pub struct Buf {
+              b: [u8; 40],
+              len: usize,
+          }
+
+          impl Buf {
+              pub fn new() -> Self {
+                  Buf { b: [0; 40], len: 0 }
+              }
+              fn push(&mut self, c: u8) {
+                  if self.len < self.b.len() {
+                      self.b[self.len] = c;
+                      self.len += 1;
+                  }
+              }
+              pub fn s(&mut self, t: &str) -> &mut Self {
+                  for &c in t.as_bytes() {
+                      self.push(c);
+                  }
+                  self
+              }
+              /// A number, zero-padded to `w` digits.
+              pub fn n(&mut self, mut v: u32, w: usize) -> &mut Self {
+                  let mut t = [0u8; 10];
+                  let mut l = 0;
+                  loop {
+                      t[l] = b'0' + (v % 10) as u8;
+                      v /= 10;
+                      l += 1;
+                      if v == 0 {
+                          break;
+                      }
+                  }
+                  let mut pad = w;
+                  while pad > l {
+                      self.push(b'0');
+                      pad -= 1;
+                  }
+                  while l > 0 {
+                      l -= 1;
+                      self.push(t[l]);
+                  }
+                  self
+              }
+              pub fn as_str(&self) -> &str {
+                  core::str::from_utf8(&self.b[..self.len]).unwrap_or("")
+              }
+          }
+
+          #[cfg(test)]
+          mod tests {
+              use super::*;
+
+              #[test]
+              fn weekdays() {
+                  assert_eq!(weekday(days_from_civil(2027, 3, 12)), 4); // Friday
+                  assert_eq!(weekday(days_from_civil(2027, 3, 14)), 6); // Sunday
+                  assert_eq!(weekday(days_from_civil(2027, 11, 18)), 3); // Thursday (Las Vegas)
+              }
+
+              #[test]
+              fn round_trip() {
+                  let z = days_from_civil(2027, 5, 1);
+                  assert_eq!(civil_from_days(z), (2027, 5, 1));
+                  assert_eq!(civil_from_days(days_from_civil(2027, 4, 30) + 1), (2027, 5, 1));
+                  assert_eq!(days_from_civil(1970, 1, 1), 0);
+              }
+
+              #[test]
+              fn calendar() {
+                  assert_eq!(GPS.len(), 24);
+                  let s = sessions(&GPS[0]);
+                  assert_eq!(s[1].name, "SPRINT Q");
+                  assert_eq!(s[4].minute, 18 * 60);
+                  assert!(s[4].start() > s[3].start());
+              }
+
+              #[test]
+              fn buf() {
+                  let mut b = Buf::new();
+                  b.n(5, 2).s(":").n(123, 2);
+                  assert_eq!(b.as_str(), "05:123");
+              }
+          }
+          F1EOF
+          mkdir -p $(dirname apps/f1/src/main.rs)
+          cat > apps/f1/src/main.rs <<'F1EOF'
+          #![cfg_attr(any(target_os = "none", wp2_sim), no_main, cfg_attr(target_os = "none", no_std))]
+
+          #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
+          mod data;
+
+          #[cfg(not(any(target_os = "none", wp2_sim)))]
+          fn main() {}
+
+          #[cfg(any(target_os = "none", wp2_sim))]
+          mod device {
+              use crate::data::{self, Buf, GPS, WD3, WEEKDAYS, YEAR};
+              use cmf_wp2_app::{Api, BUTTON, CROWN, PAUSE, RESUME, TOUCH_DOWN};
+
+              cmf_wp2_app::entry!(main);
+              cmf_wp2_app::app_icon!();
+
+              const BG: u16 = 0x0841;
+              const GLASS: u16 = 0x2125;
+              const GLASS_HI: u16 = 0x7BD0;
+              const GLASS_BORDER: u16 = 0x422A;
+              const WHITE: u16 = 0xFFFF;
+              const DIM: u16 = 0x9CF4;
+              const ORANGE: u16 = 0xFD20;
+              const YELLOW: u16 = 0xFFE0;
+              const RED: u16 = 0xF800;
+
+              const CX: i16 = 233;
+              const CW: i16 = 12;
+              const ROW_X: i16 = 63;
+              const ROW_W: i16 = 340;
+              const ROW_H: i16 = 54;
+              const LIST_Y: i16 = 92;
+              const BTN_W: i16 = 100;
+              const BTN_H: i16 = 30;
+              const BTN_X: i16 = 183;
+              const UP_Y: i16 = 56;
+              const DOWN_Y: i16 = 366;
+              const BACK_X: i16 = 163;
+              const BACK_Y: i16 = 388;
+              const BACK_W: i16 = 140;
+              const BACK_H: i16 = 44;
+              const MAX_TOP: usize = GPS.len() - 5;
+
+              // screens: 0 list of Grand Prix, 1 sessions, 2 detail
+              struct State {
+                  screen: u8,
+                  top: usize,
+                  gp: usize,
+                  sess: usize,
+              }
+
+              fn inside(px: i16, py: i16, x: i16, y: i16, w: i16, h: i16) -> bool {
+                  px >= x && px < x + w && py >= y && py < y + h
+              }
+
+              fn center(api: &Api, y: i16, s: &str, color: u16) {
+                  api.text(CX - (s.len() as i16) * CW / 2, y, s, color);
+              }
+
+              fn glass(api: &Api, x: i16, y: i16, w: i16, h: i16) {
+                  api.rect(x, y, w as u16, h as u16, GLASS_BORDER);
+                  api.rect(x + 1, y + 1, (w - 2) as u16, (h - 2) as u16, GLASS);
+                  api.rect(x + 4, y + 1, (w - 8) as u16, 1, GLASS_HI);
+              }
+
+              fn button(api: &Api, x: i16, y: i16, w: i16, h: i16, s: &str) {
+                  glass(api, x, y, w, h);
+                  api.text(x + w / 2 - (s.len() as i16) * CW / 2, y + h / 2 - 8, s, WHITE);
+              }
+
+              fn row(api: &Api, y: i16, left: &str, right: &str, color: u16) {
+                  glass(api, ROW_X, y, ROW_W, ROW_H - 4);
+                  let ty = y + (ROW_H - 4) / 2 - 8;
+                  api.text(ROW_X + 12, ty, left, color);
+                  api.text(ROW_X + ROW_W - 12 - (right.len() as i16) * CW, ty, right, DIM);
+              }
+
+              fn now(api: &Api) -> Option<i64> {
+                  api.time().map(|t| {
+                      data::days_from_civil(t.year as i32, t.month as i32, t.day as i32) as i64 * 86400
+                          + t.hour as i64 * 3600
+                          + t.minute as i64 * 60
+                          + t.second as i64
+                  })
+              }
+
+              fn draw(api: &Api, st: &State) {
+                  api.rect(0, 0, api.width, api.height, BG);
+                  match st.screen {
+                      0 => {
+                          center(api, 30, "F1 2027", RED);
+                          button(api, BTN_X, UP_Y, BTN_W, BTN_H, "UP");
+                          for i in 0..5usize {
+                              let idx = st.top + i;
+                              if idx >= GPS.len() {
+                                  break;
+                              }
+                              let g = &GPS[idx];
+                              let mut l = Buf::new();
+                              l.n(idx as u32 + 1, 2).s(" ").s(g.name);
+                              let mut r = Buf::new();
+                              r.n(g.d as u32, 2).s(".").n(g.m as u32, 2);
+                              let c = if g.sprint { YELLOW } else { WHITE };
+                              row(api, LIST_Y + (i as i16) * ROW_H, l.as_str(), r.as_str(), c);
+                          }
+                          button(api, BTN_X, DOWN_Y, BTN_W, BTN_H, "DOWN");
+                      }
+                      1 => {
+                          let g = &GPS[st.gp];
+                          center(api, 30, g.name, WHITE);
+                          center(api, 58, "TAP A SESSION", DIM);
+                          let ss = data::sessions(g);
+                          for i in 0..5usize {
+                              let (_, m, d) = data::civil_from_days(ss[i].days);
+                              let mut r = Buf::new();
+                              r.s(WD3[data::weekday(ss[i].days)]).s(" ").n(d as u32, 2).s(".").n(m as u32, 2);
+                              let c = if i == 4 { ORANGE } else { WHITE };
+                              row(api, LIST_Y + (i as i16) * ROW_H, ss[i].name, r.as_str(), c);
+                          }
+                          button(api, BACK_X, BACK_Y, BACK_W, BACK_H, "BACK");
+                      }
+                      _ => {
+                          let g = &GPS[st.gp];
+                          let s = data::sessions(g)[st.sess];
+                          let (_, m, d) = data::civil_from_days(s.days);
+                          center(api, 34, g.name, WHITE);
+                          center(api, 60, s.name, ORANGE);
+                          center(api, 104, WEEKDAYS[data::weekday(s.days)], WHITE);
+                          let mut b = Buf::new();
+                          b.n(d as u32, 2).s(".").n(m as u32, 2).s(".").n(YEAR as u32, 4);
+                          center(api, 130, b.as_str(), WHITE);
+                          let mut t = Buf::new();
+                          t.n(s.minute as u32 / 60, 2).s(":").n(s.minute as u32 % 60, 2).s(" MSK");
+                          center(api, 156, t.as_str(), WHITE);
+                          center(api, 182, "TIME APPROX", YELLOW);
+                          center(api, 226, "TIME LEFT", DIM);
+                          match now(api) {
+                              None => center(api, 262, "NO CLOCK", RED),
+                              Some(n) => {
+                                  let diff = s.start() - n;
+                                  if diff <= 0 {
+                                      let txt = if diff < -10800 { "FINISHED" } else { "STARTED" };
+                                      center(api, 262, txt, RED);
+                                  } else {
+                                      let days = (diff / 86400) as u32;
+                                      let rem = (diff % 86400) as u32;
+                                      let mut a = Buf::new();
+                                      a.n(days, 1).s(" DAYS");
+                                      center(api, 258, a.as_str(), WHITE);
+                                      let mut c = Buf::new();
+                                      c.n(rem / 3600, 2).s(":").n(rem % 3600 / 60, 2).s(":").n(rem % 60, 2);
+                                      center(api, 292, c.as_str(), ORANGE);
+                                      center(api, 318, "HH:MM:SS", DIM);
+                                  }
+                              }
+                          }
+                          button(api, BACK_X, BACK_Y, BACK_W, BACK_H, "BACK");
+                      }
+                  }
+              }
+
+              fn touch(st: &mut State, x: i16, y: i16) -> bool {
+                  let in_rows = inside(x, y, ROW_X, LIST_Y, ROW_W, ROW_H * 5);
+                  match st.screen {
+                      0 => {
+                          if inside(x, y, BTN_X, UP_Y, BTN_W, BTN_H) {
+                              st.top = st.top.saturating_sub(3);
+                              true
+                          } else if inside(x, y, BTN_X, DOWN_Y, BTN_W, BTN_H) {
+                              st.top = (st.top + 3).min(MAX_TOP);
+                              true
+                          } else if in_rows {
+                              let idx = st.top + ((y - LIST_Y) / ROW_H) as usize;
+                              if idx < GPS.len() {
+                                  st.gp = idx;
+                                  st.screen = 1;
+                                  true
+                              } else {
+                                  false
+                              }
+                          } else {
+                              false
+                          }
+                      }
+                      1 => {
+                          if inside(x, y, BACK_X, BACK_Y, BACK_W, BACK_H) {
+                              st.screen = 0;
+                              true
+                          } else if in_rows {
+                              st.sess = ((y - LIST_Y) / ROW_H) as usize;
+                              st.screen = 2;
+                              true
+                          } else {
+                              false
+                          }
+                      }
+                      _ => {
+                          if inside(x, y, BACK_X, BACK_Y, BACK_W, BACK_H) {
+                              st.screen = 1;
+                              true
+                          } else {
+                              false
+                          }
+                      }
+                  }
+              }
+
+              fn main(api: &'static Api) -> i32 {
+                  let mut st = State { screen: 0, top: 0, gp: 0, sess: 0 };
+                  // open the list at the next race that has not finished yet
+                  if let Some(n) = now(api) {
+                      for (i, g) in GPS.iter().enumerate() {
+                          if data::sessions(g)[4].start() > n {
+                              st.top = i.min(MAX_TOP);
+                              break;
+                          }
+                      }
+                  }
+                  api.own_back(true);
+                  draw(api, &st);
+                  loop {
+                      let timeout = if st.screen == 2 { 1000 } else { u32::MAX };
+                      let mut changed = false;
+                      match api.event(timeout) {
+                          None => {
+                              if st.screen == 2 {
+                                  changed = true;
+                              }
+                          }
+                          Some(e) => match e.kind {
+                              BUTTON => {
+                                  if st.screen == 0 {
+                                      api.own_back(false);
+                                      return 0;
+                                  }
+                                  st.screen -= 1;
+                                  changed = true;
+                              }
+                              PAUSE => loop {
+                                  match api.event(u32::MAX).map(|e| e.kind) {
+                                      Some(RESUME) => {
+                                          changed = true;
+                                          break;
+                                      }
+                                      Some(BUTTON) => {
+                                          api.own_back(false);
+                                          return 0;
+                                      }
+                                      _ => {}
+                                  }
+                              },
+                              CROWN if e.delta != 0 => {
+                                  if st.screen == 0 {
+                                      if e.delta > 0 {
+                                          st.top = (st.top + 1).min(MAX_TOP);
+                                      } else {
+                                          st.top = st.top.saturating_sub(1);
+                                      }
+                                      changed = true;
+                                  }
+                              }
+                              TOUCH_DOWN => changed = touch(&mut st, e.x, e.y),
+                              RESUME => changed = true,
+                              _ => {}
+                          },
+                      }
+                      if changed {
+                          draw(api, &st);
+                      }
+                  }
+              }
+          }
+          F1EOF
+
+      - name: Build f1
+        run: make build APP=f1
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: f1-wp2app
+          path: target/f1.wp2app
+          if-no-files-found: error
